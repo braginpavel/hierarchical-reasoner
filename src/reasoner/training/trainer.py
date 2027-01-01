@@ -44,8 +44,11 @@ def duration_target(rows, start, end, gamma, continuation):
 
 
 class Trainer:
-    def __init__(self, agent, train_families, schedule=Schedule(), seed=0):
+    def __init__(
+        self, agent, train_families, schedule=Schedule(), seed=0, *, toy_baseline=False
+    ):
         self.agent = agent
+        self.toy_baseline = toy_baseline
         self.families = frozenset(train_families)
         self.s = schedule
         if not 4 <= schedule.window <= 16 or schedule.capacity < 1:
@@ -192,7 +195,7 @@ class Trainer:
             ep = collect(self.agent, env, t, seed + i, self.s.snapshot_every)
             episodes.append(ep)
             self.facts.append(ep)
-            for revision in reflect(ep):
+            for revision in reflect(ep) if self.toy_baseline else []:
                 self.revisions.append((ep, revision))
                 ep.revisions.append(
                     {

@@ -38,6 +38,7 @@ def experiment(base, variant, seed, steps):
         {"linear"},
         Schedule(retrospective=0.5 if variant == "E" else 0, bank_interval=2),
         seed,
+        toy_baseline=True,
     )
     if variant == "LoRA":
         t = LoRAControl(a, {"linear"})
