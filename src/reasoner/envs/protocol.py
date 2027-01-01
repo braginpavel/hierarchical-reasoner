@@ -27,10 +27,10 @@ class Action:
             or arg.startswith(" ")
         ):
             raise ValueError("invalid command")
-        if verb in ("THINK", "CALL", "WRITE", "PREDICT", "SUBMIT", "BEGIN"):
+        if verb in ("THINK", "CALL", "WRITE", "PREDICT", "BEGIN", "CHOOSE"):
             if not arg:
                 raise ValueError("missing argument")
-        elif verb != "STOP" and (verb != "END" or sep):
+        elif verb not in ("STOP", "SUBMIT") and (verb != "END" or sep):
             raise ValueError("unknown or malformed command")
         return cls(verb, arg)
 
