@@ -1,3 +1,5 @@
+"""Opt-in historical Toy regression baseline only. See retrospective for teachers."""
+
 from dataclasses import dataclass
 
 

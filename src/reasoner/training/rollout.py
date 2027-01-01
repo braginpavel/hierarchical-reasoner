@@ -26,6 +26,7 @@ class Decision:
     reward: float
     done: bool
     info: dict
+    observed: str = ""
 
 
 @dataclass
@@ -68,8 +69,17 @@ def read(path):
 
 @torch.no_grad()
 def collect(
-    agent, env, task, seed, snapshot_every=0, split="train", context="recurrent"
+    agent,
+    env,
+    task,
+    seed,
+    snapshot_every=0,
+    split="train",
+    context="recurrent",
+    routing=None,
 ):
+    if getattr(task, "transfer", False) and split == "train":
+        raise ValueError("transfer project cannot be a training episode")
     agent.eval()
     device = agent.version.device
     selection, actions = [
@@ -78,6 +88,8 @@ def collect(
     obs = env.reset(seed, task)
     scopes = Scopes()
     state = agent.core.start()
+    reference = routing.core.start() if routing else None
+    origins = {}
     ep = Episode(
         task.id,
         task.family,
@@ -92,10 +104,18 @@ def collect(
     notes = []
     history = []
     for i in range(task.budget):
-        current = agent.bridge.tokens(obs.text())
+        observed = obs.text()
+        current = agent.bridge.tokens(observed)
         menu = agent.valid(env.commands(), scopes.stack)
         if context == "recurrent":
-            update, prefix = agent.advance(current, state, scopes.stack, selection)
+            if routing:
+                update, prefix, reference = routing.advance(
+                    agent, current, state, scopes.stack, selection, reference
+                )
+            else:
+                update, prefix = agent.advance(current, state, scopes.stack, selection)
+            for j, draw in update.draws.items():
+                origins[j] = (i, float(draw.logp))
             state = update.state
             concepts = [
                 None
@@ -103,6 +123,8 @@ def collect(
                 else {
                     "ids": h.ids.tolist(),
                     "scope": h.scope,
+                    "selected_at": origins[j][0],
+                    "selection_logp": origins[j][1],
                     "logp": float(update.draws[j].logp) if j in update.draws else None,
                     "entropy": float(update.draws[j].entropy)
                     if j in update.draws
@@ -126,9 +148,7 @@ def collect(
         history.extend(current + tokens)
         expected = cmd.argument if cmd.verb == "PREDICT" else ""
         if prefix is not None and not expected:
-            expected = (
-                f"output token {agent.predict(update.latent.mean(0)).argmax().item()}"
-            )
+            expected = f"expected return {float(agent.value(update.latent.mean(0)).item()):.4f}"
         before = scopes.stack.copy()
         scopes.apply(i, cmd)
         obs, reward, done, info = env.step(cmd)
@@ -151,6 +171,7 @@ def collect(
                 reward,
                 done,
                 info,
+                observed,
             )
         )
         if cmd.verb == "THINK":
