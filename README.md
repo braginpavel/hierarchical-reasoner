@@ -1,5 +1,49 @@
 # Hierarchical concept reasoner
 
+## Conditional memory after one failure
+
+Can a student learn when a correction applies without changing its weights? The [conditional memory report](docs/conditions.md) compares a learned selector to symbolic elimination, a frequency heuristic, two PR #4 weight updates and two oracle diagnostics. See [five worked failures](docs/condition-examples.md) and [machine-readable results](results/conditions).
+
+Run these commands from the repository root in the CPU environment described below. No network access or external checkpoints are needed after dependency installation.
+
+```bash
+export PYTHONPATH=src OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+mkdir -p runs
+pytest -q
+# Skip the next three commands if the PR #4 checkpoints and coefficient selection exist.
+python scripts/foundation.py --modes M1 --split dev --save runs/devweights > runs/dev.jsonl
+python scripts/foundation.py --modes M1 --resume runs/devweights --lr .001 \
+  --split dev --save runs/repeat > runs/repeat.jsonl
+python scripts/adapt.py --weights runs/repeat > runs/selection.jsonl
+
+# Verify paired accuracy on the original three-seed protocol.
+python scripts/adapt.py --weights runs/repeat --development runs/selection.jsonl > runs/baseline.jsonl
+python scripts/report_pairs.py runs/baseline.jsonl > runs/baseline.json
+
+# Fit three small selectors, freeze, evaluate and bootstrap.
+python scripts/fit_conditions.py --weights runs/repeat --out runs/selectors > runs/fit.json
+python scripts/study_conditions.py --weights runs/repeat --models runs/selectors \
+  --examples runs/examples.jsonl > runs/trials-conditions.jsonl
+python scripts/check_condition_oracle.py --weights runs/repeat runs/trials-conditions.jsonl > runs/oracle-audit.json
+python scripts/report_conditions.py runs/trials-conditions.jsonl > runs/summary-conditions.json
+```
+
+To recompute the published summaries without fitting or evaluating models, run the following from the same environment.
+
+```bash
+mkdir -p runs
+gzip -dc results/conditions/baseline.jsonl.gz > runs/baseline.jsonl
+gzip -dc results/conditions/trials.jsonl.gz > runs/trials-conditions.jsonl
+python scripts/report_pairs.py runs/baseline.jsonl
+python scripts/report_conditions.py runs/trials-conditions.jsonl
+```
+
+The test runner defaults to 200 independent failures per seed. The report needs coverage of all three reserved pairs in the identifiable subset of every seed. For a quick code-path check use `--train 256 --dev 64` for fitting and `--n 5` for evaluation and inspect individual rows. These settings are insufficient for a decision report.
+
+The [simulator](src/reasoner/envs/conditions.py) owns the private trigger. The [memory module](src/reasoner/training/conditions.py) receives only previous public transactions and the failed order. The [training code](src/reasoner/training/condition_fit.py) minimizes subsequent command cross-entropy, while the [study](src/reasoner/training/condition_study.py) keeps M1 and selector weights frozen and updates public evidence alone. R4 and R5 are separate weight-update controls.
+
+## Previous study from PR #4
+
 **Can an agent learn when to apply a correction after one failure?** A small recurrent policy passed the basic competence gate on all three seeds. In 300 independent failures, verified supervision increased the desired action probability by 0.283 on related orders and by 0.279 on matched orders where it was wrong, relative to RL alone. KL preservation helped retention. Both treatments missed the specificity target of 0.03.
 
 Read the [measured research report](docs/context.md), [results](results/context) and [original architecture](docs/prototype.md). Earlier studies are archived in [PR #2](docs/pr2.md) and [PR #3](docs/pr3.md).

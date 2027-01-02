@@ -1,0 +1,17 @@
+{
+  "0": {
+    "orders": 8000,
+    "mistakes_by_required_field": {}
+  },
+  "1": {
+    "orders": 8000,
+    "mistakes_by_required_field": {
+      "space": 35,
+      "ticks": 5
+    }
+  },
+  "2": {
+    "orders": 8000,
+    "mistakes_by_required_field": {}
+  }
+}
