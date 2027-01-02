@@ -10,6 +10,7 @@ import torch
 from torch.nn import functional as F
 
 from ..envs.context import (
+    FIELDS,
     FORMS,
     MODES,
     NOISE,
@@ -116,18 +117,41 @@ def probes(student, source, target, seed, dev):
         indices,
         pool.rows(keep),
         [answer(candidates[j]) for j in keep],
+        related + counter,
         pool.positions + prepared.positions,
     )
 
 
 @torch.no_grad()
+def oracle_key(student, source, receipt, tests):
+    """Diagnostic only. Assume we know exactly which two flags form the key."""
+    settled = receipt.removeprefix("settled against ")
+    if settled not in FIELDS:
+        raise ValueError("invalid receipt")
+
+    def transform(c):
+        if c.mode == source.mode and settled != source.field:
+            return replace(c, field=FIELDS[1 - FIELDS.index(c.field)])
+        return c
+
+    batch = student.prepare([transform(c) for c in tests[-2]])
+    return paired_accuracy(student(batch)[0], tests[1][:20])
+
+
+def paired_accuracy(scores, labels):
+    ok = scores[:20].argmax(1) == torch.as_tensor(labels[:20])
+    return float((ok[:10] & ok[10:]).float().mean())
+
+
+@torch.no_grad()
 def measure(student, src, target, tests):
-    batch, indices, controls, mastered, _ = tests
+    batch, indices, controls, mastered, _, _ = tests
     p = student(batch)[0].exp()
     correct = p[torch.arange(40), indices].view(4, 10).mean(1)
     same = p[torch.arange(10, 20), indices[:10]].mean()
     retained = student(controls)[0].exp()[torch.arange(10), mastered].mean()
     return {
+        "paired": paired_accuracy(p, indices),
         "local": float(student(src)[0][0, target].exp()),
         "related": float(correct[0]),
         "incorrect": float(same),
@@ -240,6 +264,7 @@ def experiment(student, seed, n, coefficients, dev=False):
             "eval_tokens": tests[-1],
             "setup_seconds": perf_counter() - start,
             "R0": baseline,
+            "oracle_key": oracle_key(student, case, feedback, tests),
             "cost": {},
         }
         arms = [("R1", "R1", 0.0), ("R2", "R2", 0.0)]
