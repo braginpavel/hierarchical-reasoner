@@ -3,6 +3,7 @@
 import inspect
 import json
 from dataclasses import asdict, dataclass, replace
+from string import ascii_lowercase, ascii_uppercase
 from typing import Protocol
 
 import torch
@@ -19,6 +20,7 @@ class Revision:
     applicability: str
     confidence: float
     abstain: bool
+    contradicted: str = ""
 
 
 @dataclass
@@ -26,6 +28,7 @@ class Report:
     revisions: list[Revision]
     rejected: int = 0
     tokens: int = 0
+    calls: int = 0
 
 
 class Reflector(Protocol):
@@ -56,6 +59,9 @@ def public_trace(ep, tree):
 
 def grounded(row):
     """Finite action grammar. An unknown resource limit cannot justify a plan swap."""
+    if "limits=unknown" in row.observed and PROBE not in row.menu:
+        # Workflow plans cannot be swapped based on limits learned at settlement.
+        return []
     if PROBE in row.menu:
         return [] if row.menu[row.action] == PROBE else [PROBE]
     return [
@@ -89,7 +95,8 @@ def validate(ep, raw):
                 or not isinstance(r.evidence, list)
                 or not r.evidence
                 or any(type(j) != int or not 0 <= j < len(ep.steps) for j in r.evidence)
-                or not any(j >= i for j in r.evidence)
+                or (not row.predictions and not any(j >= i for j in r.evidence))
+                or r.contradicted not in ["", *(p["variable"] for p in row.predictions)]
                 or r.applicability != condition(row)
                 or not r.applicability
             ):
@@ -130,6 +137,9 @@ class ExternalTeacher:
         return report
 
 
+LABELS = ascii_uppercase + ascii_lowercase
+
+
 class LocalTeacher:
     """Constrained decoding over a finite set of typed proposals, one per decision."""
 
@@ -151,9 +161,9 @@ class LocalTeacher:
             return self.tokenizer.encode(t, add_special_tokens=False)
 
         tokens = encode(prompt)
-        choices = [encode(chr(65 + i)) for i in range(n)]
+        choices = [encode(letter) for letter in LABELS[:n]]
         if any(len(x) != 1 for x in choices) or len({x[0] for x in choices}) != n:
-            raise ValueError("teacher needs distinct single-token A–Z labels")
+            raise ValueError("teacher needs distinct single-token letter labels")
         if len(tokens) > getattr(
             self.lm.config, "max_position_embeddings", float("inf")
         ):

@@ -15,20 +15,21 @@ def mistakes(task, episode):
     binary success would miss two independent bugs that mask one another.
     """
     work = generate(task)
-    if not any(work.fits(i) for i in range(2)):
-        return {}
+    impossible = not any(work.fits(i) for i in range(2))
     labels = {}
     checks = iter(work.checks)
     for row in episode.steps:
         if len(row.menu) == 1 or row.menu[row.action] == PROBE:
             continue
-        if row.menu[:2] == choose(work.strategies):
+        # Before the profile, both tight budgets are compatible. The spare
+        # interaction makes profiling preferable even for a lucky guess.
+        if PROBE in row.menu:
+            labels[row.decision_id] = ("information", (PROBE,))
+        elif impossible:
+            continue
+        elif row.menu[:2] == choose(work.strategies):
             if not work.fits(row.action):
-                labels[row.decision_id] = (
-                    ("information", (PROBE,))
-                    if PROBE in row.menu
-                    else ("strategy", (row.menu[1 - row.action],))
-                )
+                labels[row.decision_id] = ("strategy", (row.menu[1 - row.action],))
         else:
             check = next(checks)
             if not check.valid[row.action]:
