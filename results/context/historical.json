@@ -1,0 +1,51 @@
+{
+  "runs": [
+    {
+      "seed": 0,
+      "n": 100,
+      "source": 0.20244725927710533,
+      "counterfactual": 0.20071156911551952,
+      "positive": 200,
+      "same_before": 100,
+      "same_after": 100
+    },
+    {
+      "seed": 1,
+      "n": 100,
+      "source": 0.21531625628471374,
+      "counterfactual": 0.21379253290593625,
+      "positive": 200,
+      "same_before": 95,
+      "same_after": 100
+    },
+    {
+      "seed": 2,
+      "n": 100,
+      "source": 0.2159285745024681,
+      "counterfactual": 0.21405818454921247,
+      "positive": 200,
+      "same_before": 99,
+      "same_after": 99
+    },
+    {
+      "seed": 3,
+      "n": 100,
+      "source": 0.27443712428212164,
+      "counterfactual": 0.27194914504885676,
+      "positive": 200,
+      "same_before": 100,
+      "same_after": 99
+    }
+  ],
+  "same_latent_and_recovery": [
+    true,
+    true
+  ],
+  "source": 0.2270323035866022,
+  "counterfactual": 0.22512785790488124,
+  "positive": 800,
+  "same_before": 394,
+  "same_after": 398,
+  "corrections": 16,
+  "earlier_only": 14
+}
