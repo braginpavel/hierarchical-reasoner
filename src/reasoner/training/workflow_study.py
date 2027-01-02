@@ -16,6 +16,7 @@ from .rollout import collect
 from .routing import FrozenSelection
 from .scoped_teacher import reflect
 from .single_failure import Learner, freeze_concepts
+from .transition import recurrent_input
 from .workflow_audit import attribution, completions, grade
 
 
@@ -31,17 +32,18 @@ def success_mass(agent, task, routing=None):
     rng = torch.Generator(device=agent.version.device).manual_seed(task.seed)
     interactions = 0
 
-    def visit(env, obs, state, reference, scopes, paths):
+    def visit(env, obs, state, reference, scopes, paths, previous=None, reward=None):
         nonlocal interactions
         if not paths:
             return 0.0
         menu = env.commands()
         tokens = agent.bridge.tokens(obs.text())
+        frame = recurrent_input(agent.bridge, tokens, previous, reward)
         if routing is None:
-            u, prefix = agent.advance(tokens, state, scopes.stack, rng)
+            u, prefix = agent.advance(frame, state, scopes.stack, rng)
         else:
             u, prefix, reference = routing.advance(
-                agent, tokens, state, scopes.stack, rng, reference
+                agent, frame, state, scopes.stack, rng, reference
             )
         p = (
             agent.policy(tokens, menu, prefix).double().softmax(0).tolist()
@@ -64,10 +66,19 @@ def success_mass(agent, task, routing=None):
             nested = deepcopy(scopes)
             action = Action.parse(command)
             nested.apply(state.step, action)
-            next_obs, _, _, _ = child.step(action)
+            next_obs, reward_after, _, _ = child.step(action)
             interactions += 1
             rng.set_state(checkpoint)
-            score += p[j] * visit(child, next_obs, u.state, reference, nested, suffix)
+            score += p[j] * visit(
+                child,
+                next_obs,
+                u.state,
+                reference,
+                nested,
+                suffix,
+                command,
+                reward_after,
+            )
         return score
 
     env = Workflow()
@@ -93,7 +104,17 @@ def evaluate(agent, projects, routing):
     }
 
 
-def study(agent, teacher, families, seed, schedule, budget=13, probes=1, log=None):
+def study(
+    agent,
+    teacher,
+    families,
+    seed,
+    schedule,
+    budget=13,
+    probes=1,
+    log=None,
+    two_pass=False,
+):
     if len(set(families)) < 2 or probes <= 0:
         raise ValueError(
             "need at least two families to shuffle unrelated parents and a positive probe count"
@@ -130,7 +151,7 @@ def study(agent, teacher, families, seed, schedule, budget=13, probes=1, log=Non
         if log:
             ep.append(log)
         start = perf_counter()
-        report, findings = reflect(teacher, ep, "D")
+        report, findings = reflect(teacher, ep, "D", two_pass=two_pass)
         sources.append(
             (source, ep, meter, interactions, report, findings, perf_counter() - start)
         )
@@ -154,7 +175,11 @@ def study(agent, teacher, families, seed, schedule, budget=13, probes=1, log=Non
                     report = hierarchical
                 else:
                     report, _ = reflect(
-                        teacher, ep, arm, donor[5] if arm == "S" else None
+                        teacher,
+                        ep,
+                        arm,
+                        donor[5] if arm == "S" else None,
+                        two_pass=two_pass,
                     )
                 elapsed = duration if arm == "D" else perf_counter() - start
                 learner = Learner(agent, arm if arm != "S" else "D", schedule)
@@ -166,6 +191,7 @@ def study(agent, teacher, families, seed, schedule, budget=13, probes=1, log=Non
                 results.append(
                     {
                         "arm": arm,
+                        "two_pass": two_pass,
                         "seed": seed,
                         "family": task.family,
                         "source": task.id,

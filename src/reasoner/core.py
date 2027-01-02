@@ -24,7 +24,7 @@ class Block(nn.Module):
 
     def forward(self, x, ids):
         q = self.norm(x)
-        kv = q if ids is None else torch.cat([q, self.bank(ids)])
+        kv = q if ids is None else torch.cat([q, self.bank(ids)], dim=-2)
         x = x + self.attn(q, kv, kv, need_weights=False)[0]
         return x + self.ff(x)
 

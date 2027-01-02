@@ -3,7 +3,14 @@
 import json
 from dataclasses import asdict
 
-from .retrospective import LABELS, Revision, condition, grounded, validate
+from .retrospective import (
+    LABELS,
+    Revision,
+    condition,
+    contradictions,
+    grounded,
+    validate,
+)
 
 
 def transcript(ep):
@@ -25,7 +32,40 @@ def transcript(ep):
     return json.dumps([rows, ep.steps[-1].actual], separators=(",", ":"))
 
 
-def reflect(teacher, ep, arm, donor=None):
+def reflect(teacher, ep, arm, donor=None, *, two_pass=False):
+    """Final pass replaces preliminary judgements, never adding duplicate targets."""
+    first, findings = _review(teacher, ep, arm, donor)
+    if not two_pass:
+        return first, findings
+    final, findings = _review(teacher, ep, arm, donor, first)
+    final.calls += first.calls
+    final.tokens += first.tokens
+    return final, findings
+
+
+def child_evidence(ep, preliminary, row, enabled):
+    """Fixed slots per public decision. A child points to a measured outcome."""
+    if preliminary is None:
+        return ""
+    labels = {"success": "S", "deadline_missed": "D", "capacity_exceeded": "C"}
+    slots = []
+    for r in preliminary.revisions:
+        child = ep.steps[r.decision_id]
+        if enabled and row.parent in child.scopes[:-1] and r.contradicted:
+            slots.append(
+                f"{child.decision_id:02}{labels[r.contradicted]}{r.contradictory_evidence[0]:02}"
+            )
+        else:
+            slots.append("-----")
+    return (
+        "Review again. Keep only necessary corrections. Child conflicts "
+        "(id, S success / D deadline / C capacity, outcome id): "
+        + " ".join(slots)
+        + "\n"
+    )
+
+
+def _review(teacher, ep, arm, donor, preliminary=None):
     if arm not in "BCDS" or (arm == "S" and donor is None):
         raise ValueError("invalid reflection condition")
     prompt = (
@@ -49,7 +89,9 @@ def reflect(teacher, ep, arm, donor=None):
             codes.extend(source.get(scope, []))
         slots = ["X", "X"] if arm == "C" else (codes + ["X", "X"])[:2]
         context = (
-            prompt + f"\nDecision {i}. Enclosing findings {' '.join(slots)}. "
+            prompt
+            + child_evidence(ep, preliminary, row, arm in ("D", "B"))
+            + f"\nDecision {i}. Enclosing findings {' '.join(slots)}. "
             "X absent, P strategy error, E execution, I information, K correct, U uncertain, F infeasible.\n"
         )
 
@@ -77,16 +119,21 @@ def reflect(teacher, ep, arm, donor=None):
             for k, a in options
             if not a or (k == "information") == a.startswith("CALL ")
         ]
-        evidence, _ = select(
-            "Strongest evidence step (after its action)?", range(len(ep.steps))
+        support, _ = select(
+            "Strongest evidence step (before action, supporting context)?", range(i + 1)
         )
-        variables = [""] + [p["variable"] for p in row.predictions]
-        violation, _ = select(
-            f"Which prediction does the outcome at step {evidence} contradict?",
-            ["none", *variables[1:]],
+        conflicts = [(-1, ""), *contradictions(ep, row)]
+        choice, _ = select(
+            "Which prediction is contradicted by measurable feedback?",
+            ["none", *[f"{j} {v}" for j, v in conflicts[1:]]],
+        )
+        j, variable = conflicts[choice]
+        after = [j] if variable else []
+        assumption = next(
+            (x for x in row.assumptions if f"implies {variable}=" in x), ""
         )
         idx, confidence = select(
-            f"Evidence step {evidence}, contradicted prediction {variables[violation] or 'none'}. Verdict and action?",
+            f"Context {support}. Contradiction {j} {variable or 'none'}. Verdict and action?",
             options,
         )
         kind, action = options[idx]
@@ -104,12 +151,16 @@ def reflect(teacher, ep, arm, donor=None):
                 Revision(
                     i,
                     kind,
-                    [evidence],
+                    [support] + after,
                     action,
                     condition(row),
                     confidence,
                     not action,
-                    variables[violation],
+                    variable,
+                    [support],
+                    after,
+                    assumption,
+                    "contradiction" if variable else "context",
                 )
             )
         )

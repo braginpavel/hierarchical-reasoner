@@ -8,6 +8,7 @@ import torch
 from ..agent import Scopes
 from ..envs.projects import Projects
 from ..envs.protocol import Action
+from .transition import recurrent_input
 
 
 @torch.no_grad()
@@ -20,7 +21,7 @@ def success_probability(agent, task, routing=None):
     rng = torch.Generator(device=agent.version.device).manual_seed(task.seed)
     interactions = 0
 
-    def visit(sim, obs, state, scopes, reference):
+    def visit(sim, obs, state, scopes, reference, previous=None, reward=None):
         nonlocal interactions
         menu = sim.commands()
         # The remaining forced ENDs and submission have probability one.
@@ -31,12 +32,13 @@ def success_probability(agent, task, routing=None):
                 if done:
                     return info["score"]
         tokens = agent.bridge.tokens(obs.text())
+        frame = recurrent_input(agent.bridge, tokens, previous, reward)
         if routing:
             u, prefix, reference = routing.advance(
-                agent, tokens, state, scopes.stack, rng, reference
+                agent, frame, state, scopes.stack, rng, reference
             )
         else:
-            u, prefix = agent.advance(tokens, state, scopes.stack, rng)
+            u, prefix = agent.advance(frame, state, scopes.stack, rng)
         probabilities = agent.policy(tokens, menu, prefix).double().softmax(0).tolist()
         rng_state = rng.get_state()
         score = 0.0
@@ -45,10 +47,12 @@ def success_probability(agent, task, routing=None):
             path = deepcopy(scopes)
             action = Action.parse(command)
             path.apply(state.step, action)
-            next_obs, _, _, _ = branch.step(action)
+            next_obs, reward_after, _, _ = branch.step(action)
             interactions += 1
             rng.set_state(rng_state)
-            score += p * visit(branch, next_obs, u.state, path, reference)
+            score += p * visit(
+                branch, next_obs, u.state, path, reference, command, reward_after
+            )
         return score
 
     probability = visit(

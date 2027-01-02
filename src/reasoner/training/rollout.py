@@ -5,6 +5,7 @@ import torch
 
 from ..agent import Scopes
 from ..envs.protocol import Action
+from .transition import decision_input
 
 
 @dataclass
@@ -111,12 +112,15 @@ def collect(
         current = agent.bridge.tokens(observed)
         menu = agent.valid(env.commands(), scopes.stack)
         if context == "recurrent":
+            frame = decision_input(
+                agent.bridge, current, ep.steps[-1] if ep.steps else None
+            )
             if routing:
                 update, prefix, reference = routing.advance(
-                    agent, current, state, scopes.stack, selection, reference
+                    agent, frame, state, scopes.stack, selection, reference
                 )
             else:
-                update, prefix = agent.advance(current, state, scopes.stack, selection)
+                update, prefix = agent.advance(frame, state, scopes.stack, selection)
             for j, draw in update.draws.items():
                 origins[j] = (i, float(draw.logp))
             state = update.state

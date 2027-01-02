@@ -15,6 +15,7 @@ from .experiment import Cost
 from .replay import replay
 from .rollout import collect
 from .single_failure import freeze_concepts
+from .transition import recurrent_input
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,12 @@ def probe_set(a, task, correct, count):
         )
         obs, menu = order.card()
         tokens = a.bridge.tokens(obs.text())
-        u, _ = a.advance(tokens, init.state, [-1, 0], rng)
+        u, _ = a.advance(
+            recurrent_input(a.bridge, tokens, "BEGIN work", 0.0),
+            init.state,
+            [-1, 0],
+            rng,
+        )
         probes.append((tokens, menu, selections(u), target))
     return first, selections(init), probes
 
@@ -108,7 +114,12 @@ def measure(a, ep, probes, target):
     init, _ = a.advance(first, a.core.start(), [-1], forced=ids)
     probs = []
     for tokens, menu, forced, _ in items:
-        _, p = a.advance(tokens, init.state, [-1, 0], forced=forced)
+        _, p = a.advance(
+            recurrent_input(a.bridge, tokens, "BEGIN work", 0.0),
+            init.state,
+            [-1, 0],
+            forced=forced,
+        )
         probs.append(a.policy(tokens, menu, p).exp().tolist())
     n = len(items) // 2
     return {

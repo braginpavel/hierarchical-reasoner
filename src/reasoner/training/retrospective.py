@@ -2,7 +2,8 @@
 
 import inspect
 import json
-from dataclasses import asdict, dataclass, replace
+import re
+from dataclasses import asdict, dataclass, field, replace
 from string import ascii_lowercase, ascii_uppercase
 from typing import Protocol
 
@@ -21,6 +22,10 @@ class Revision:
     confidence: float
     abstain: bool
     contradicted: str = ""
+    supporting_context: list[int] = field(default_factory=list)
+    contradictory_evidence: list[int] = field(default_factory=list)
+    assumption: str = ""
+    basis: str = "legacy"
 
 
 @dataclass
@@ -75,6 +80,66 @@ def condition(row):
     return row.observed.split("\nOutput ", 1)[-1].split("\nFeedback ", 1)[0]
 
 
+def measured(text):
+    """Parse only the public after-action feedback channel."""
+    feedback = text.partition("\nFeedback ")[2].strip()
+    values = {}
+    outcome = re.search(r"(?:^| )success=([01])(?: |$)", feedback)
+    if outcome:
+        values["success"] = outcome[1] == "1"
+    usage = re.search(r"peak=(\d+) ticks=(\d+) limits=\((\d+), (\d+)\)", feedback)
+    if usage:
+        peak, ticks, space, deadline = map(int, usage.groups())
+        values.update(capacity_exceeded=peak > space, deadline_missed=ticks > deadline)
+    return values
+
+
+def contradictions(ep, row):
+    """A step j names the observation returned by executing action j."""
+    for later in ep.steps[row.decision_id :]:
+        outcomes = measured(later.actual)
+        for p in row.predictions:
+            key = p["variable"]
+            if key in outcomes and outcomes[key] != p["value"]:
+                yield later.decision_id, key
+
+
+def evidence_valid(ep, row, r):
+    i = row.decision_id
+    if not row.predictions:
+        # Legacy traces have no falsifiable forecasts.
+        return (
+            not r.contradicted
+            and not r.contradictory_evidence
+            and not r.assumption
+            and not r.supporting_context
+            and r.basis == "legacy"
+            and any(j >= i for j in r.evidence)
+        )
+    support, after = r.supporting_context, r.contradictory_evidence
+    if not isinstance(support, list) or not support or not isinstance(after, list):
+        return False
+    if any(type(j) != int or not 0 <= j <= i for j in support):
+        return False
+    if r.evidence != support + after:
+        return False
+    if not r.contradicted:
+        return not after and not r.assumption and r.basis == "context"
+    if not after or r.basis != "contradiction":
+        return False
+    pairs = set(contradictions(ep, row))
+    return (
+        any(
+            p["variable"] == r.contradicted
+            and r.assumption
+            == f"{row.menu[row.action]} implies {r.contradicted}={p['value']}"
+            for p in row.predictions
+        )
+        and r.assumption in row.assumptions
+        and all((j, r.contradicted) in pairs for j in after)
+    )
+
+
 def validate(ep, raw):
     if not isinstance(raw, list):
         return Report([], 1)
@@ -95,7 +160,7 @@ def validate(ep, raw):
                 or not isinstance(r.evidence, list)
                 or not r.evidence
                 or any(type(j) != int or not 0 <= j < len(ep.steps) for j in r.evidence)
-                or (not row.predictions and not any(j >= i for j in r.evidence))
+                or not evidence_valid(ep, row, r)
                 or r.contradicted not in ["", *(p["variable"] for p in row.predictions)]
                 or r.applicability != condition(row)
                 or not r.applicability
