@@ -18,7 +18,7 @@ class Target:
 
 
 def targets(ep, report, arm, cap):
-    if arm not in ("A", "B", "C", "D") or not 0 <= cap <= 1:
+    if arm not in ("A", "B", "C", "D", "S") or not 0 <= cap <= 1:
         raise ValueError("invalid arm or cap")
     if arm == "A":
         return {}

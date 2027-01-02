@@ -27,6 +27,8 @@ class Decision:
     done: bool
     info: dict
     observed: str = ""
+    predictions: list[dict] = field(default_factory=list)
+    evidence: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -101,6 +103,7 @@ def collect(
         {},
         split,
     )
+    past = []
     notes = []
     history = []
     for i in range(task.budget):
@@ -149,6 +152,19 @@ def collect(
         expected = cmd.argument if cmd.verb == "PREDICT" else ""
         if prefix is not None and not expected:
             expected = f"expected return {float(agent.value(update.latent.mean(0)).item()):.4f}"
+        predictions, evidence = [], []
+        assumptions = notes.copy()
+        if prefix is not None and getattr(env, "record_predictions", False):
+            if len(menu) > 1:
+                predictions, evidence = agent.forecast(
+                    current, menu[index], prefix, past
+                )
+                assumptions.extend(
+                    f"{menu[index]} implies {p['variable']}={p['value']}"
+                    for p in predictions
+                )
+                expected = ", ".join(assumptions)
+            past.append(prefix.mean(0))
         before = scopes.stack.copy()
         scopes.apply(i, cmd)
         obs, reward, done, info = env.step(cmd)
@@ -164,7 +180,7 @@ def collect(
                 float(lp[index]),
                 float(-(lp.exp() * lp).sum()),
                 concepts,
-                notes.copy(),
+                assumptions,
                 expected,
                 obs.text(),
                 agent.bridge.tokens(obs.output + "\n" + obs.feedback),
@@ -172,6 +188,8 @@ def collect(
                 done,
                 info,
                 observed,
+                predictions,
+                evidence,
             )
         )
         if cmd.verb == "THINK":

@@ -34,11 +34,19 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43])
     parser.add_argument("--families", nargs="+", choices=FAMILIES, default=FAMILIES)
     parser.add_argument("--probes", type=int, default=4)
-    parser.add_argument("--budget", type=int, default=9)
+    parser.add_argument("--budget", type=int)
+    parser.add_argument("--workflows", action="store_true")
+    parser.add_argument("--menu-head", action="store_true")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--impossible", action="store_true")
     parser.add_argument("--enumerate-paths", action="store_true")
     args = parser.parse_args()
+    if args.workflows and (args.impossible or args.save_dir or args.enumerate_paths):
+        parser.error(
+            "workflow study always enumerates transfer and uses feasible sources without saving arms"
+        )
+    if args.budget is None:
+        args.budget = 13 if args.workflows else 9
     torch.set_num_threads(1)
     cfg = Config(**tomllib.loads(args.config.read_text()))
     schedule = (
@@ -54,6 +62,10 @@ def main():
         *(pretrained(args.lm, args.quantized) if args.lm else ()),
         temperature=args.temperature,
     )
+    if args.menu_head:
+        from reasoner.training.action_head import MenuHead
+
+        agent.menu_head = MenuHead(agent.bridge, cfg.width)
     if args.checkpoint:
         state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
         if "reasoner" in state:
@@ -66,7 +78,7 @@ def main():
             agent.load_state_dict(state["model"])
     # Quantized weights are already placed. Move only trainable modules and buffers.
     for name, module in agent.named_modules():
-        if not name.startswith("bridge.lm"):
+        if not args.quantized or not name.startswith("bridge.lm"):
             module._apply(lambda t: t.to(args.device), recurse=False)
     if args.teacher:
         teacher = LocalTeacher.load(args.teacher)
@@ -91,6 +103,21 @@ def main():
             Bytes(),
         )
     for seed in args.seeds:
+        if args.workflows:
+            from reasoner.training.workflow_study import study
+
+            for record in study(
+                agent,
+                teacher,
+                args.families,
+                seed,
+                schedule,
+                args.budget,
+                args.probes,
+                args.log,
+            ):
+                print(json.dumps(record), flush=True)
+            continue
         for family in args.families:
             for record in trial(
                 agent,

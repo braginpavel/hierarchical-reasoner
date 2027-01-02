@@ -1,0 +1,10 @@
+width = 16
+heads = 2
+blocks = 2
+slots = 6
+concepts = 8
+picks = 2
+prefix = 3
+chunk = 100
+iterations = 2
+hold = [4,1]
