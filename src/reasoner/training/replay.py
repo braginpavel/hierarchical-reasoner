@@ -2,6 +2,7 @@ import torch
 
 from ..agent import Scopes
 from ..envs.protocol import Action
+from .transition import decision_input
 
 
 def replay(agent, episode, start=0, length=None):
@@ -20,7 +21,12 @@ def replay(agent, episode, start=0, length=None):
         }
         with torch.set_grad_enabled(torch.is_grad_enabled() and i >= start):
             update, prefix = agent.advance(
-                row.observation, state, scopes.stack, forced=forced
+                decision_input(
+                    agent.bridge, row.observation, episode.steps[i - 1] if i else None
+                ),
+                state,
+                scopes.stack,
+                forced=forced,
             )
         if set(update.draws) != set(forced) or len(row.concepts) != len(state.held):
             raise ValueError("selection schedule changed")

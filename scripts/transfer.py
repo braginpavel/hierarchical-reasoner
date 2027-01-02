@@ -36,11 +36,14 @@ def main():
     parser.add_argument("--probes", type=int, default=4)
     parser.add_argument("--budget", type=int)
     parser.add_argument("--workflows", action="store_true")
+    parser.add_argument("--two-pass", action="store_true")
     parser.add_argument("--menu-head", action="store_true")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--impossible", action="store_true")
     parser.add_argument("--enumerate-paths", action="store_true")
     args = parser.parse_args()
+    if args.two_pass and not args.workflows:
+        parser.error("--two-pass requires --workflows")
     if args.workflows and (args.impossible or args.save_dir or args.enumerate_paths):
         parser.error(
             "workflow study always enumerates transfer and uses feasible sources without saving arms"
@@ -115,6 +118,7 @@ def main():
                 args.budget,
                 args.probes,
                 args.log,
+                args.two_pass,
             ):
                 print(json.dumps(record), flush=True)
             continue

@@ -24,7 +24,7 @@ class TestRanker:
             "Strongest evidence step" in prompt or "Which prediction" in prompt
         )
         p = torch.zeros(n)
-        p[choice] = 1
+        p[min(choice, n - 1)] = 1
         return p, len(prompt)
 
 
@@ -73,7 +73,10 @@ def test_same_transcript_different_enclosing_findings(agent):
         queries[arm] = teacher.queries
         assert report.calls == len(teacher.queries) == 18
         assert all(
-            r.evidence == [1] and r.contradicted == "capacity_exceeded"
+            r.supporting_context == [1]
+            and (
+                r.basis == "context" or r.contradictory_evidence == [len(ep.steps) - 1]
+            )
             for r in report.revisions
         )
         assert all("SECRET" not in p and ep.task_id not in p for p in teacher.queries)
@@ -140,3 +143,24 @@ def test_study_restore_paired_costs_and_evaluation_boundary(monkeypatch):
     assert all(
         torch.equal(value, state[name]) for name, value in agent.state_dict().items()
     )
+
+
+def test_bidirectional_and_flat_second_pass_have_matched_calls(agent):
+    ep = collect(agent, Workflow(), Job("processing", 7), 7)
+    for r in ep.steps:
+        if len(r.menu) > 1:
+            r.predictions = [{"variable": "success", "value": True, "confidence": 0.8}]
+            r.assumptions = [f"{r.menu[r.action]} implies success=True"]
+    ep.steps[-1].actual = "Goal work\nOutput done\nFeedback success=0\n"
+    teacher = TestRanker()
+    tokens = []
+    for arm in "CD":
+        teacher.queries = []
+        report, _ = reflect(teacher, ep, arm, two_pass=True)
+        assert (
+            report.calls == 36 and len({r.decision_id for r in report.revisions}) == 6
+        )
+        assert ("04S12" in teacher.queries[18]) == (arm == "D")
+        assert "04S12" not in teacher.queries[0]
+        tokens.append(report.tokens)
+    assert tokens[0] == tokens[1]
